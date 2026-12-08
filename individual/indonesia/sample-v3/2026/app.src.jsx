@@ -25,6 +25,7 @@
             const [answers, setAnswers] = useState({});
             const [isAnimating, setIsAnimating] = useState(false);
             const [isSubmitting, setIsSubmitting] = useState(false);
+            const [submitError, setSubmitError] = useState("");
             const [showOrientation, setShowOrientation] = useState(false);
             const [showProfile, setShowProfile] = useState(false);
             const [showIntro, setShowIntro] = useState(false);
@@ -77,12 +78,15 @@
             const handleSubmit = async () => {
                 setIsSubmitting(true);
                 const URL = "https://script.google.com/macros/s/AKfycbz7H155CDdhRkAhZ0p-gzgAhadvQdIdPV6rD8poBL3ZiTuLzzDBcwsbaFiP4ut3j_4/exec";
+                // 回答者情報は回答内容と分けて送る（受付側で別のシートに保管し、回答IDだけでつなぐ）
+                const respondent = {
+                    "会社名": (profile.company || "").trim(),
+                    "部署": (profile.dept || "").trim(),
+                    "役職": (profile.title || "").trim(),
+                    "姓": (profile.lastName || "").trim(),
+                    "名": (profile.firstName || "").trim()
+                };
                 const formattedAnswers = {
-                    "会社名": profile.company || "",
-                    "部署": profile.dept || "",
-                    "役職": profile.title || "",
-                    "姓": profile.lastName || "",
-                    "名": profile.firstName || "",
                     "回答モード": MODE === 'candidate' ? '候補者' : '社員',
                     "日時": new Date().toLocaleString('ja-JP')
                 };
@@ -99,24 +103,44 @@
                     }
                     formattedAnswers[headerText] = value || "";
                 });
+                // 招待トークン：案内URLの #k=...（# 以降は配信元のサーバーに送られない）。?k=... も可
+                let token = "";
+                try {
+                    token = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('k')
+                         || new URLSearchParams(window.location.search).get('k') || "";
+                } catch (e) {}
                 const payload = {
                     projectId: CONFIG.PROJECT_ID,
                     surveyKind: CONFIG.SURVEY_KIND || "Individual",
                     respondentMode: MODE,
+                    token: token,
+                    respondent: respondent,
                     answers: formattedAnswers
                 };
+                // 受付結果（{ok:true}）を確認してから完了画面へ進む
                 try {
-                    await fetch(URL, {
+                    const res = await fetch(URL, {
                         method: "POST",
-                        mode: "no-cors",
                         cache: "no-cache",
-                        headers: { "Content-Type": "text/plain" },
+                        redirect: "follow",
+                        headers: { "Content-Type": "text/plain;charset=utf-8" },
                         body: JSON.stringify(payload)
                     });
-                    setTimeout(() => handleNext(), 500);
+                    let result = null;
+                    try { result = await res.json(); } catch (e) {}
+                    if (res.ok && result && result.ok === true) {
+                        setSubmitError("");
+                        setTimeout(() => handleNext(), 500);
+                    } else {
+                        const code = (result && result.error) || ("HTTP_" + res.status);
+                        console.error("Submit rejected:", code);
+                        setSubmitError(code === "INVALID_TOKEN"
+                            ? "この回答用URLは無効です。ご案内したURLをもう一度お開きください。"
+                            : "回答を受け付けられませんでした。お手数ですが、担当者までご連絡ください。（" + code + "）");
+                    }
                 } catch (e) {
                     console.error("Fetch Error:", e);
-                    alert("送信中にネットワークエラーが発生しました。");
+                    setSubmitError("送信中にネットワークエラーが発生しました。通信環境をご確認のうえ、もう一度 SUBMIT を押してください。");
                 } finally {
                     setIsSubmitting(false);
                 }
@@ -398,6 +422,9 @@
                                 <h2 className="text-4xl md:text-6xl font-light text-gradient mb-8 tracking-tighter uppercase">Ready to send</h2>
                                 <p className="text-art-muted mb-12 max-w-md leading-relaxed">ご回答ありがとうございました。<br/>下のボタンを押して、提出を完了してください。</p>
                                 <div className="flex flex-col items-center gap-8">
+                                    {submitError && (
+                                        <p role="alert" className="max-w-md text-sm leading-relaxed text-art-accentPeach border border-art-accentPeach/60 px-4 py-3">{submitError}</p>
+                                    )}
                                     <button onClick={handleSubmit} disabled={isSubmitting} className="px-16 py-5 border border-art-accentPeach text-art-accentPeach hover:bg-art-accentPeach hover:text-white transition-all text-xl tracking-widest uppercase disabled:opacity-50">
                                         {isSubmitting ? 'SUBMITTING...' : 'SUBMIT'}
                                     </button>
